@@ -21,6 +21,7 @@
   * [📆 Day In the Life of a vCon](conserver/day-in-the-life-of-a-vcon.md)
   * [🧩 API](conserver/api.md)
   * [🔌 Integrating Your App](conserver/integrating-your-app.md)
+  * [🤖 Sending Tagged vCons to a Bot](conserver/sending-tagged-vcons-to-a-bot.md)
   * [🩻 Conserver Tracers](conserver/conserver-tracers.md)
   * [🧩 Creating Custom Links](conserver/creating-custom-links.md)
   * [🏭 Production Deployment](conserver/production-deployment.md)

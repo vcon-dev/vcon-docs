@@ -376,7 +376,7 @@ storages:
 
 ### Webhook
 
-POSTs the vCon to each URL after the chain finishes. The [`webhook` link](standard-links.md#webhook) does the same mid-chain. Use the storage when the endpoint is a destination whose failures you want queued and replayed.
+POSTs the vCon to each URL after the chain finishes. The [`webhook` link](standard-links.md#webhook) does the same mid-chain. Both raise on a reply outside 2xx, but they fail differently. A failed storage write goes to `DLQ:storage:<name>`, and its replay retries that write alone. A failed link stops the chain before egress and storage, and its replay runs the whole chain again. Use the storage when the endpoint is a destination whose failures you want queued and replayed on their own.
 
 ```yaml
 storages:

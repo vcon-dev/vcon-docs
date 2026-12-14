@@ -86,7 +86,7 @@ There are two queues, and they replay different things.
 | `DLQ:storage:<name>` | One storage `save` raised | `GET /api/dlq/storage?storage_name=<name>` | `POST /api/dlq/storage/reprocess?storage_name=<name>` |
 
 1. Find the cause. Search the log for `Critical error processing vCon` (ingress DLQ) or `Failed to save vCon ... Moving to storage DLQ` (storage DLQ). The line carries the link or storage name and the exception.
-2. Fix it. The common causes are a provider key that is wrong or still reads `${...}`, because the conserver does not expand variables, a provider that is down or rate limiting, a storage that refuses connections, or a vCon whose body is missing.
+2. Fix it. The common causes are a provider key that is wrong or still reads `${...}`, because the conserver does not expand variables, a provider that is down or rate limiting, a storage that refuses connections, an endpoint behind a `webhook` link that timed out or answered outside 2xx, or a vCon whose body is missing. A rejected webhook post logs `webhook plugin: <url> answered vcon <uuid> with HTTP <status>` and counts in `conserver.link.webhook.http_errors`.
 3. Replay. Each call moves or retries at most `count` UUIDs, default 1000, so repeat it until it returns `0`:
 
 ```bash
@@ -94,13 +94,13 @@ curl -X POST -H "x-conserver-api-token: $TOKEN" \
   "http://localhost:8000/api/dlq/reprocess?ingress_list=incoming_calls&count=1000"
 ```
 
-An ingress replay runs the whole chain again. Links skip work they have already done, such as a transcript that exists, so the repeat is cheap. A storage replay runs only the write, and stops at the first failure, so fix the backend first.
+An ingress replay runs the whole chain again. Links skip work they have already done, such as a transcript that exists, so the repeat is cheap. The `webhook` link does not: it posts again to every URL, including those that accepted the vCon the first time. A storage replay runs only the write, and stops at the first failure, so fix the backend first.
 
 A dead-lettered vCon keeps its Redis copy for `VCON_DLQ_EXPIRY` seconds (default seven days). Replay before it expires. A storage replay that returns `409` found a stale `DLQ:storage:<name>:replay-lock` key. Delete that key if no replay is running.
 
 ### A link seems stuck
 
-The conserver does not enforce a chain `timeout`, so a link that never returns holds its worker slot until you restart the worker. Put a timeout on the call that can hang. `vfun-timeout` and `url-timeout` do this for `wtf_transcribe`. The `webhook` link has no timeout at all, so prefer the `webhook` storage, which times out after 30 seconds. Lower `CONSERVER_VCON_CONCURRENCY` to 1 to see one chain at a time, and use `conserver.vcons.inflight` and the per-link `execution_time` histogram to find the slow link. `delay` is a built-in link you can use to test a slow chain.
+The conserver does not enforce a chain `timeout`, so a link that never returns holds its worker slot until you restart the worker. Put a timeout on the call that can hang. `vfun-timeout` and `url-timeout` do this for `wtf_transcribe`. The `webhook` link and the `webhook` storage each wait 30 seconds per URL by default. Set `timeout` to change it. Lower `CONSERVER_VCON_CONCURRENCY` to 1 to see one chain at a time, and use `conserver.vcons.inflight` and the per-link `execution_time` histogram to find the slow link. `delay` is a built-in link you can use to test a slow chain.
 
 ### vCons are lost when a worker restarts
 
