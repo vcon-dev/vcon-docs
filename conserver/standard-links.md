@@ -1,15 +1,15 @@
 ---
-description: Reference for the 23 links that ship with vcon-server, with the options each reads, the defaults in the code, and what each writes to the vCon.
+description: Reference for the 24 links that ship with vcon-server, with the options each reads, the defaults in the code, and what each writes to the vCon.
 ---
 
 # 🔗 Standard Links
 
-A link does one thing to a vCon as it moves through a chain. The conserver ships 23. The option tables below come from each module's `default_options` at vcon-server `b603b15`, except `webhook` and `tag_router`, which also cover the changes in [vcon-server pull request 252](https://github.com/vcon-dev/vcon-server/pull/252). A key you leave out takes the default shown. For what a link's return value does, and the order a chain runs in, see [Concepts](concepts.md). The manual has [a page for each link](https://vcon-dev.github.io/vcon-server/reference/links/).
+A link does one thing to a vCon as it moves through a chain. The conserver ships 24. The option tables below come from each module's `default_options` at vcon-server `9b34099`. A key you leave out takes the default shown, and an entry with no `options` key, or a bare `options:` line, runs on the defaults alone. For what a link's return value does, and the order a chain runs in, see [Concepts](concepts.md). The manual has [a page for each link](https://vcon-dev.github.io/vcon-server/reference/links/).
 
 | Category | Links |
 | -------- | ----- |
 | Transcription | `transcribe`, `wtf_transcribe`, and the deprecated aliases `deepgram_link`, `groq_whisper`, `hugging_face_whisper`, `openai_transcribe` |
-| Analysis | `analyze`, `analyze_vcon`, `analyze_and_label`, `check_and_tag`, `detect_engagement`, `hugging_llm_link` |
+| Analysis | `analyze`, `analyze_vcon`, `analyze_and_label`, `check_and_tag`, `decide`, `detect_engagement`, `hugging_llm_link` |
 | Routing and filtering | `sampler`, `jq_link`, `tag_router` |
 | Data management | `tag`, `diet`, `expire_vcon` |
 | Integration | `webhook`, `post_analysis_to_slack` |
@@ -20,7 +20,7 @@ A link does one thing to a vCon as it moves through a chain. The conserver ships
 
 **Interface.** Every link exposes `run(vcon_uuid, link_name, opts)`. It returns a UUID to continue, a falsy value to stop the chain, or raises to send the vCon to the dead letter queue. [Creating Custom Links](creating-custom-links.md) covers writing one.
 
-**Secrets.** Provider keys go in the link's `options`. The conserver does not expand `${VAR}` in `config.yml` and does not read provider keys from the environment, apart from two defaults noted under `detect_engagement` and `groq_whisper`. See [Configuring the Conserver](configuring-the-conserver.md#secrets). The links that record their options in `vendor_schema` drop any option whose name contains `key`, `token`, `secret`, `password`, `credential` or `proxy_url`.
+**Secrets.** Provider keys go in the link's `options`. The conserver does not expand `${VAR}` in `config.yml` and does not read provider keys from the environment, apart from the defaults noted under `detect_engagement`, `groq_whisper` and `decide`. See [Configuring the Conserver](configuring-the-conserver.md#secrets). The links that record their options in `vendor_schema` drop any option whose name contains `key`, `token`, `secret`, `password`, `credential` or `proxy_url`.
 
 **OpenAI-backed links.** `analyze`, `analyze_vcon`, `analyze_and_label`, `check_and_tag`, `detect_engagement` and `openai_transcribe` all build their client from the same options. The first group present wins:
 
@@ -275,13 +275,91 @@ links:
 | ------ | ----------- | ------- |
 | `tag_name`, `tag_value`, `evaluation_question` | All three are required. The link raises if one is missing | (none) |
 | `analysis_type` | `type` of the stored record of the decision | `tag_evaluation` |
-| `model` | Chat model | `gpt-5` |
+| `model` | Chat model | `gpt-6-luna` |
 | `response_format` | Passed to the API | `{type: json_object}` |
+| `reasoning_effort` | Sent as `reasoning_effort` on the call. A model that does not reason, and some proxies, reject it with a 400, so set `null` to leave it out | `low` |
 | `source` | Default `text_location` is `body`, which expects a plain string. Set it for your transcript | `{analysis_type: transcript, text_location: body}` |
-| `verbosity`, `minimal_reasoning` | In the defaults. The current code does not send them to the model | `low`, `true` |
 | `sampling_rate`, `only_if`, provider options | See [Conventions](#conventions) | |
 
 The stored analysis body is `{link_name, tag: "<name>:<value>", applies: true|false}`, whether or not the tag was added.
+
+A rate limit (429), a 5xx reply or a connection error is retried with exponential backoff, up to 6 attempts in all. Any other error, such as 400, 401, 403, 404 for a retired model, or 422, raises on the first attempt, and the vCon goes to the dead letter queue. Earlier builds defaulted to `gpt-5`, which OpenAI has shut down, and retried every error. They also listed `verbosity` and `minimal_reasoning`, which never reached the API. The link now logs a warning when a configuration still sets either.
+
+***
+
+#### decide
+
+Sends the conversation text and a set of typed questions to a hosted decision model, stores the answers with their probabilities as one analysis, and adds a tag where an answer clears its threshold. The only backend today is the TypeSafe API with the Jev model. One request carries every question, so five questions still make one call per vCon.
+
+This link sends conversation text to a third party, `https://api.typesafe.ai/v1/systemone`. Each request carries the transcript text, or the text of `text` dialogs with party roles as speaker labels, and your questions. The link adds no party names, phone numbers, attachments or other vCon fields, but a transcript holds whatever was said, names included. Read the vendor's terms before you enable it. The link neither checks nor adds a `lawful_basis` attachment.
+
+```yaml
+links:
+  call_triage:
+    module: links.decide
+    options:
+      api_key: "your-typesafe-key"
+      model: jev-1.14.0
+      questions:
+        sales_intent:
+          type: noul
+          instructions: Is the caller trying to buy or lease a vehicle?
+          tag: {name: sales_intent, threshold: 0.5}
+        department:
+          type: choice
+          instructions: Which department should handle this call?
+          criteria:
+            sales: Buying or leasing a vehicle
+            service: Repairs, maintenance or recalls
+            parts: Ordering parts
+          tag: {name: department, min_probability: 0.7}
+        frustration:
+          type: score
+          instructions: How frustrated is the caller?
+          criteria: [Calm, Mildly annoyed, Frustrated, Angry]
+```
+
+| Option | Description | Default |
+| ------ | ----------- | ------- |
+| `questions` | Map from a question name, which is also the key of its answer, to a question. See below | (required) |
+| `backend` | The only accepted value. Any other value raises | `typesafe` |
+| `model` | Model id. Pin a version: `jev-latest` moves, and thresholds tuned on one version can shift on the next | `jev-1.14.0` |
+| `api_key` | API key. When unset, the link reads `TYPESAFE_API_KEY` from the environment on each run. With neither, it raises | `None` |
+| `api_url` | Endpoint | `https://api.typesafe.ai/v1/systemone` |
+| `scope` | `vcon` joins every dialog's text with newlines into one request per vCon. `dialog` sends one request per dialog | `vcon` |
+| `analysis_type` | `type` of the stored analysis | `decision` |
+| `source` | Where to read each dialog's text. The default suits `transcribe` with Deepgram. For other transcribers set it as under [Conventions](#conventions) | `{analysis_type: transcript, text_location: body.transcript}` |
+| `timeout` | Seconds per HTTP request | `30` |
+| `max_attempts` | Tries per request, counting the first | `5` |
+| `max_retry_wait` | Most seconds to spend waiting between retries of one request | `60` |
+| `sampling_rate`, `only_if` | See [Conventions](#conventions) | |
+
+A dialog with no `source` analysis still counts when it is a `text` dialog: the link sends its body as `<role>: <body>`, using the role of the party that sent it, or `Party <n>` when that party has no role. A value at `text_location` that is not a string is sent as JSON, with a warning.
+
+Each question has these fields. The link checks them before it sends anything and raises `ValueError` on a question the API would reject.
+
+| Field | Description |
+| ----- | ----------- |
+| `type` | `noul` (yes or no), `choice` (one of a set) or `score` (an ordered level) |
+| `instructions` | The question, in plain language. Required |
+| `criteria` | For `choice`, a map from option name to description, 1 to 255 options. For `score`, a list of 1 to 10 level descriptions, lowest first. For `noul`, optional, a map with exactly the keys `false` and `true` |
+| `tag` | Optional. When to add a tag, as below |
+
+| Type | Value tested | `tag` fields | Tag added |
+| ---- | ------------ | ------------ | --------- |
+| `noul` | The probability of yes | `name`, `value` (default `yes`), `threshold` (default `0.5`) | `name:value` when the probability is at or above `threshold` |
+| `choice` | The highest option probability | `name`, `min_probability` (default `0.5`) | `name:<chosen option>` when that probability is at or above `min_probability` |
+| `score` | The expected level, counted from 0 | `name`, `value` (default `yes`), `threshold` (required) | `name:value` when the expected level is at or above `threshold`. No tag unless `tag` is set |
+
+The choice test uses the top probability, not the vendor's `confidence` field, which can sit well below it. A bare YAML `yes` or `no` as a tag `value` stays that word. The API rounds probabilities to two decimals, so the link warns once about a threshold with more.
+
+The link stores one analysis per request with `vendor: typesafe`, `product` set to the model id the API returned, `schema: vcon-server-decision-v1` and `encoding: json`. `dialog` is the list of dialog indexes whose text was sent, or with `scope: dialog` the one index. The body holds `link_name`, `model`, the API's `answers` unchanged, the `gates` tested for each question with the tag added if any, `tags_applied` and the API's `usage`. `vendor_schema` records the model and the questions as sent.
+
+With `scope: vcon` the link skips a vCon that already has an analysis of its `analysis_type` written by the same link name. With `scope: dialog` it skips each dialog that has one. Several `decide` links can therefore share an `analysis_type`.
+
+The link reuses one HTTP session per worker process. It retries 429, 529, other 5xx replies, connection errors and timeouts. It waits for `retry-after` when the reply has one, and otherwise backs off 1, 2, 4 and so on seconds, up to 30. It raises when the next wait would take the total past `max_retry_wait`, or after `max_attempts` tries. Any other 4xx, such as 400, 404 or 422, raises at once, and for a 422 the log names each field at fault. A raise sends the vCon to the dead letter queue. A missing vCon returns `None`. Every other case returns the UUID, so the link never halts the chain on an answer. To send some vCons down another path, follow it with `tag_router`, under [Routing and filtering links](#routing-and-filtering-links): a route key `department` matches any chosen option, and `department:service` matches that one.
+
+Metrics are `conserver.link.decide.time`, `.failures`, `.tags_applied` and `.input_tokens`, with attributes `link.name`, `backend` and `model`.
 
 ***
 
@@ -314,7 +392,7 @@ Summarizes the transcripts with a Hugging Face model. The prompt asks for a summ
 | `max_length` | Output length cap | `1000` |
 | `temperature` | Sampling temperature | `0.7` |
 
-It stores one analysis with `type: llm_analysis` and `vendor: huggingface`, and does nothing if one exists. A model failure is logged and the vCon continues unchanged. As read at `b603b15`, the API path defines `analyze` as `async` and the processor calls it without `await`, so test this link on your own data before you rely on `use_local_model: false`.
+It stores one analysis with `type: llm_analysis` and `vendor: huggingface`, and does nothing if one exists. A model failure is logged and the vCon continues unchanged. As read at `9b34099`, the API path defines `analyze` as `async` and the processor calls it without `await`, so test this link on your own data before you rely on `use_local_model: false`.
 
 ***
 

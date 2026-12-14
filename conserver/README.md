@@ -5,7 +5,7 @@ description: Start here to learn what the conserver does, get one running, confi
 
 # Conserver
 
-The conserver is an open source server that takes in vCons, runs each one through a configured chain of processing steps, and writes the result to the storage systems you choose. Steps are called links: transcribe, summarize, tag, route, redact, notify, register on a SCITT ledger. The current build ships 23 links and 15 storage modules. Source: [vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server) (MIT, Python 3.12, FastAPI, Redis, Docker Compose).
+The conserver is an open source server that takes in vCons, runs each one through a configured chain of processing steps, and writes the result to the storage systems you choose. Steps are called links: transcribe, summarize, tag, route, redact, notify, register on a SCITT ledger. The current build ships 24 links and 15 storage modules. Source: [vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server) (MIT, Python 3.12, FastAPI, Redis, Docker Compose).
 
 Use a conserver when vCons arrive from adapters (phone systems, SIPREC, chat, AI agent sessions) and something has to happen to every one of them, the same way, with failures captured in dead letter queues.
 
@@ -29,7 +29,7 @@ Both describe the open source server, which carries `lawful_basis` attachments t
 **3. Configure it**
 
 - [Configuring the Conserver](configuring-the-conserver.md): environment variables and every `config.yml` section
-- [Standard Links](standard-links.md): all 23 links and their options
+- [Standard Links](standard-links.md): all 24 links and their options
 - [Storage](storage.md): all 15 storage modules
 - [Conserver Tracers](conserver-tracers.md): the JLINC audit tracer
 

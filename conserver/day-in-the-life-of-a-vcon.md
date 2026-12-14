@@ -286,7 +286,7 @@ the lawful basis attachment mean every one of those readers can trust what they 
 ## Related pages
 
 * [Concepts](concepts.md) defines the primitives this page walks through and the exact chain rules.
-* [Standard Links](standard-links.md) is the reference for all 23 shipped links, including every
+* [Standard Links](standard-links.md) is the reference for all 24 shipped links, including every
   option used above.
 * [Creating Custom Links](creating-custom-links.md) is how `crm_lookup` gets written.
 * [Configuring the Conserver](configuring-the-conserver.md) covers the chain YAML in full.

@@ -42,7 +42,7 @@ tracers:
       system_prefix: VCONProd
 ```
 
-Give every tracer an `options:` block, even an empty one. When a tracer raises and `options` is missing, the conserver cannot check `dlq_vcon_on_error` and fails the chain. Values are literal. The conserver does not expand `${VAR}`. Like links, a tracer entry can carry a `pip_name` to install its package.
+A tracer entry with no `options` key, or a bare `options:` line, gets its module's `default_options`. A mapping replaces them, and the conserver does not merge the two. Values are literal. The conserver does not expand `${VAR}`. The tracer's module must already be installed in the image or on `PYTHONPATH`, because the conserver does not install packages at run time. A `pip_name` on the entry is ignored with a warning.
 
 ## Error handling
 

@@ -158,11 +158,12 @@ docker compose exec redis redis-cli TTL vcon:<uuid>
 
 ### An imported module is not found
 
-**Symptoms:** `ModuleNotFoundError` in the log.
+**Symptoms:** a log line such as `Module my_link_pkg, named by links entry my_link, is not installed`, or `cannot be imported: it needs requests, which is not installed`. vCons that reach the link go to the dead letter queue. For an `imports` entry the worker stops at startup, and with more than one worker it restarts and fails every 5 seconds.
 
-1. Check the `imports:` entry. `module` is the import name, and `pip_name` is the package to install.
-2. A missing module is installed with `pip install` when a worker starts, or when the link first runs. The container needs network access to the package index, or the package built into the image.
-3. A module you wrote must be on `PYTHONPATH` in the image.
+1. Check the spelling of `module`. It is the import name, not the package name.
+2. The conserver does not install packages at run time. Install the package, and anything the line says it needs, when you build the image, or put the module in a directory on `PYTHONPATH`. Installing into a running container does not survive the next start.
+3. Check it in the container with `python -c "import my_link_pkg"`, then restart the conserver.
+4. `pip_name` is ignored, and each worker logs a warning for it. Delete it once the package is in the image. See [Creating Custom Links](creating-custom-links.md#packaging).
 
 ## Performance problems
 

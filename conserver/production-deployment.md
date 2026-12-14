@@ -201,7 +201,7 @@ redis-cli -a "$REDIS_PASSWORD" ping
 
 The containers run under `opentelemetry-instrument`. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP collector, plus `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_INSECURE` as your backend needs. The `.env.example` file shows settings for Langfuse and for an OTLP collector. With no endpoint, nothing is exported.
 
-The conserver's own metrics, built in `common/lib/metrics.py`, go through a gRPC exporter at that endpoint whatever `OTEL_EXPORTER_OTLP_PROTOCOL` says. Point a collector with a gRPC receiver at them.
+The conserver's own metrics, built in `common/lib/metrics.py`, follow `OTEL_EXPORTER_OTLP_PROTOCOL`: `grpc`, or `http/protobuf`, which posts to `<endpoint>/v1/metrics`. Unset means `grpc`. `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` and `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` override it for metrics alone. Each process exports with its own `service.instance.id`, so sum across instances for a total. A backend that ingests only traces, such as Langfuse, rejects the metrics export, so put a collector in front to fan out to more than one backend.
 
 | Metric | Type | Attributes |
 | ------ | ---- | ---------- |
@@ -222,13 +222,15 @@ The conserver's own metrics, built in `common/lib/metrics.py`, go through a gRPC
 
 Most links add their own counters and histograms under `conserver.link.<family>.*`, such as `conserver.link.openai.analysis_time` and `conserver.link.deepgram.transcription_failures`. [Standard Links](standard-links.md) names the behavior behind each.
 
-The core metrics above carry no vCon identifier, because a per-vCon attribute would create one time series for every vCon. Many of the per-link metrics do add `vcon.uuid` as an attribute. Drop it in your collector before it reaches a metrics backend. Per-vCon detail belongs in traces: each vCon gets a `vcon_processing.<chain>` span, with a `link.<name>` child for each link and a `storage.<name>` child for each write. The root span carries the vCon UUID and, when the producer sent trace context, a span link to the producer's trace.
+No metric carries a vCon identifier, because a per-vCon attribute would create one time series for every vCon. The metrics module drops `vcon.uuid`, `vcon_uuid`, `vcon_id` and `vcon.id` from any metric that sets them, and logs one warning per metric. Per-vCon detail belongs in traces: each vCon gets a `vcon_processing.<chain>` span, with a `link.<name>` child for each link and a `storage.<name>` child for each write. The root span carries the vCon UUID and, when the producer sent trace context, a span link to the producer's trace. It also carries `tenant.id`, from a `tenant` attachment, and `call.session_id`, from a `telnyx_call_session_id` tag, when the vCon has them. These are span attributes only.
+
+The worker exports these spans through a tracer provider that each worker process builds for itself, following the same protocol variables, with `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` as per-signal overrides. The API joins an incoming `traceparent` header to the caller's trace. Spans and logs carry no vCon bodies, dialog, transcripts or prompts.
 
 `conserver.ingress_list.length` covers ingress lists and their ingress DLQs. It does not cover storage DLQs. Read those with `GET /api/dlq/storage?storage_name=<name>`, or `LLEN DLQ:storage:<name>` in Redis.
 
 ### Logs
 
-Logs go to standard output as JSON from `common/logging.conf`. To change the format or levels, point `LOGGING_CONFIG_FILE` at your own `fileConfig` file, and mount it into the container. `LOG_FORMAT` and `LOG_LEVEL` are not read. Set `SENTRY_DSN` and `ENV` to send errors to Sentry.
+Logs go to standard output as JSON from `common/logging.conf`. With an export endpoint set, a line written inside a span also has `trace_id` and `span_id`, so you can find its trace. To change the format or levels, point `LOGGING_CONFIG_FILE` at your own `fileConfig` file, and mount it into the container. `LOG_FORMAT` and `LOG_LEVEL` are not read. Set `SENTRY_DSN` and `ENV` to send errors to Sentry.
 
 ### Alerts
 
