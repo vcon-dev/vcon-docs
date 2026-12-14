@@ -4,7 +4,7 @@ description: Reference for the 23 links that ship with vcon-server, with the opt
 
 # 🔗 Standard Links
 
-A link does one thing to a vCon as it moves through a chain. The conserver ships 23. The option tables below come from each module's `default_options` at vcon-server `b603b15`. A key you leave out takes the default shown. For what a link's return value does, and the order a chain runs in, see [Concepts](concepts.md). The manual has [a page for each link](https://vcon-dev.github.io/vcon-server/reference/links/).
+A link does one thing to a vCon as it moves through a chain. The conserver ships 23. The option tables below come from each module's `default_options` at vcon-server `b603b15`, except `webhook` and `tag_router`, which also cover the changes in [vcon-server pull request 252](https://github.com/vcon-dev/vcon-server/pull/252). A key you leave out takes the default shown. For what a link's return value does, and the order a chain runs in, see [Concepts](concepts.md). The manual has [a page for each link](https://vcon-dev.github.io/vcon-server/reference/links/).
 
 | Category | Links |
 | -------- | ----- |
@@ -386,15 +386,18 @@ links:
       tag_routes:
         complaint: complaint_review_in
         urgent: urgent_in
+        "escalate:yes": escalation_in
       forward_original: true
 ```
 
 | Option | Description | Default |
 | ------ | ----------- | ------- |
-| `tag_routes` | Map from tag name to target list. It matches the name before the colon in `name:value` | `{}` |
+| `tag_routes` | Map from a tag to a target list. A key without a colon, such as `urgent`, matches the tag name whatever its value. A key with a colon, such as `escalate:yes`, matches name and value | `{}` |
 | `forward_original` | `true` lets the vCon continue in this chain. `false` stops it here | `true` |
 
-The link reads the attachment with `purpose: tags`, as a list of `name:value` strings or a dict. A vCon with several matching tags is pushed to each of their lists. The target should be the ingress list of another chain.
+The link reads every attachment with `purpose` or legacy `type` of `tags`, as a list of `name:value` strings or a dict. A list entry splits on its first colon, so a value may contain colons, and an entry with no colon is ignored. In a dict, each key is a tag name and its value, as a string, is the tag value. Both kinds of route key match both shapes. Quote a key that holds a colon in YAML.
+
+Each target list receives the UUID at most once per vCon, even when several tags, or a name key and a `name:value` key, point at it. A vCon with `department:sales` and `department:support` goes to the `department` route once. Earlier builds pushed once per matching tag, and matched on the name only, so a `name:value` key matched nothing. The target should be the ingress list of another chain.
 
 ***
 
@@ -474,14 +477,21 @@ links:
         - "https://api.example.com/vcon-webhook"
       headers:
         Authorization: "Bearer example-token"
+      timeout: 10
 ```
 
 | Option | Description | Default |
 | ------ | ----------- | ------- |
 | `webhook-urls` | URLs to POST to, in order. If empty the link logs a warning and continues | `[]` |
 | `headers` | Headers for every request | `{}` |
+| `timeout` | Seconds to wait for each URL to connect and to send each part of its reply | `30` |
+| `fail_on_http_error` | `true` raises on a reply outside 2xx. `false` logs the reply and moves on to the next URL | `true` |
 
-The body honors `EGRESS_FORMAT_VERSION`. The request has no timeout, and a non-2xx reply is logged and ignored. Only a connection error raises. If you need a delivery guarantee, use the storage form, which times out after 30 seconds and treats an HTTP error as a failed write.
+The body is the whole vCon and honors `EGRESS_FORMAT_VERSION`. A connection error, a timeout or a reply outside 2xx raises. The remaining URLs are not tried, the vCon goes to the dead letter queue for its ingress list, and a replay posts again to the URLs that already succeeded. There are no retries. `conserver.link.webhook.post_failures` counts connection errors and timeouts. `conserver.link.webhook.http_errors` counts replies outside 2xx, whatever `fail_on_http_error` says.
+
+**This changes the behavior of existing deployments.** Before vcon-server pull request 252, the link set no timeout and logged a 4xx or 5xx reply without acting on it, so a rejected post counted as delivered. Now a rejected post raises. Storage and egress run after every link, so wherever the link sits in the chain, a vCon whose post was rejected is neither stored nor pushed to egress until it is replayed. To keep the old behavior, set `fail_on_http_error: false`. To keep delivery failures away from storage, send from a second chain fed by an egress list, as in [Sending Tagged vCons to a Bot](sending-tagged-vcons-to-a-bot.md).
+
+The `webhook` storage also raises on a reply outside 2xx, but its failures go to `DLQ:storage:<name>` and a replay retries only that write. See [Storage](storage.md#webhook).
 
 ***
 

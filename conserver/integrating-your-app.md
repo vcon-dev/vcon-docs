@@ -28,7 +28,7 @@ The vCon in Redis is a working copy. It expires after `VCON_REDIS_EXPIRY` second
 
 **Read the storage directly.** Configure the chain to write to Postgres, MongoDB, S3 or another [storage](storage.md) your application can query, and read it with native tools: SQL, Mongo aggregation, S3 events, Postgres logical replication or Mongo change streams. Writes still go through the API so the conserver can queue and process them.
 
-**Get pushed.** Put the [`webhook` link](standard-links.md) or `webhook` storage at the end of a chain to POST each finished vCon to an endpoint you control, or `post_analysis_to_slack` to notify a channel.
+**Get pushed.** Put the [`webhook` storage](storage.md#webhook) on a chain to POST each finished vCon to an endpoint you control, or `post_analysis_to_slack` to notify a channel. The [`webhook` link](standard-links.md#webhook) posts from inside a chain. A rejected post stops that chain before egress and storage, so run the link in a second chain that reads the first chain's egress list. [Sending Tagged vCons to a Bot](sending-tagged-vcons-to-a-bot.md) shows the pattern.
 
 **Pop an egress list.** `GET /vcon/egress?egress_list=<list>&limit=<n>` removes and returns up to `n` UUIDs. It pops from the tail of the list, so the most recently finished UUIDs come back first. Remember that the UUID is pushed to egress before storage writes complete.
 

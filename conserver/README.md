@@ -36,6 +36,7 @@ Both describe the open source server, which carries `lawful_basis` attachments t
 **4. Build on it**
 
 - [Integrating Your App](integrating-your-app.md): sending vCons in and reading results out
+- [Sending Tagged vCons to a Bot](sending-tagged-vcons-to-a-bot.md): calling a bot or external service when a vCon gets a tag or finishes its chain
 - [API](api.md): every REST endpoint
 - [Creating Custom Links](creating-custom-links.md): writing your own processing step
 
