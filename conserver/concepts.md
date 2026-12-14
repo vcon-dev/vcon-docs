@@ -14,7 +14,7 @@ The working copy expires after `VCON_REDIS_EXPIRY` seconds (default 3600) when i
 
 ## Link
 
-A link is a Python module that does one thing to a vCon: transcribe, summarize, tag, redact, route, notify. The conserver ships 23 links (see [Standard Links](standard-links.md)) and you can write your own (see [Creating Custom Links](creating-custom-links.md)).
+A link is a Python module that does one thing to a vCon: transcribe, summarize, tag, redact, route, notify. The conserver ships 24 links (see [Standard Links](standard-links.md)) and you can write your own (see [Creating Custom Links](creating-custom-links.md)).
 
 Every link exposes the same function:
 

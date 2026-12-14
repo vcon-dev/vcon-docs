@@ -61,19 +61,21 @@ The most vCons in flight is `CONSERVER_WORKERS` times `CONSERVER_VCON_CONCURRENC
 | -------- | ----------- | ------- |
 | `EGRESS_FORMAT_VERSION` | Set to `0.0.1` to emit that legacy shape from every egress point: the `webhook` link, the `s3`, `postgres` and `elasticsearch` storages, and the API read endpoints. It maps `amended` to `appended`, `critical` to `must_support`, `mediatype` to `mimetype`, `schema` to `schema_version`, attachment `purpose` to `type`, and turns native JSON bodies back into strings. The copy in Redis stays on the current spec. | (unset) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector. Blank turns metrics and traces export off. | (unset) |
-| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` or `http/protobuf`, as the OpenTelemetry SDK defines them. | set by compose |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` or `http/protobuf`, for metrics and spans. Any other value falls back to `grpc` with a warning. | `grpc` |
+| `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL`, `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` | Override the protocol for metrics or for spans alone. | (unset) |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full OTLP/HTTP URL for metrics or for spans, used as given. | (unset) |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Headers for the collector, for example a vendor auth header. | (unset) |
 | `OTEL_EXPORTER_OTLP_INSECURE` | Plain-text gRPC. | `false` |
 | `OTEL_SERVICE_NAME` | Service name on every metric and span. Compose sets `conserver` and `api`. | `vcon-server` |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Metric export interval in milliseconds. | `5000` |
 
-The containers start under `opentelemetry-instrument`, which reads the `OTEL_EXPORTER_OTLP_*` variables for traces. The conserver's own `conserver.*` metrics are created in `common/lib/metrics.py`, which builds a gRPC exporter against `OTEL_EXPORTER_OTLP_ENDPOINT` and does not consult the protocol variable. [Production Deployment](production-deployment.md) lists the metrics.
+The containers start under `opentelemetry-instrument`, which traces the API, Redis and outgoing HTTP calls. The conserver's own `conserver.*` metrics and its chain, link and storage spans export through exporters that each process builds for itself against `OTEL_EXPORTER_OTLP_ENDPOINT`, and both follow the protocol variables. With `http/protobuf` they post to `<endpoint>/v1/metrics` and `<endpoint>/v1/traces`. [Production Deployment](production-deployment.md#metrics) lists the metrics.
 
 `LOG_LEVEL`, `HOSTNAME`, `TICK_INTERVAL` and `VCON_SORTED_FORCE_RESET` appear in `common/settings.py`, but nothing reads them. Remove them from older `.env` files.
 
 ### Provider keys
 
-The conserver does not read `OPENAI_API_KEY`, `DEEPGRAM_KEY` or `GROQ_API_KEY` from the environment for its links. Put each key in the link's `options`, as described under [Secrets](#secrets). Two links read a variable as a default for an option: `detect_engagement` for `OPENAI_API_KEY`, and `groq_whisper` for `API_KEY` from `GROQ_API_KEY`. Both read it when the module is imported.
+The conserver does not read `OPENAI_API_KEY`, `DEEPGRAM_KEY` or `GROQ_API_KEY` from the environment for its links. Put each key in the link's `options`, as described under [Secrets](#secrets). Three links read a variable as a default for an option. `detect_engagement` reads `OPENAI_API_KEY`, and `groq_whisper` reads `GROQ_API_KEY` for `API_KEY`, both when the module is imported. `decide` reads `TYPESAFE_API_KEY` on each run when its `api_key` option is unset.
 
 ## config.yml
 
@@ -111,19 +113,18 @@ ingress_auth:
 
 ### imports
 
-Names modules to import when a worker starts. A module that is not installed is installed with `pip install` at that moment, so the container needs network access to the package index, and a package named in `imports` runs code in your worker.
+Names modules to import when a worker starts, rather than when a vCon first reaches them. The conserver never installs packages at run time, so each module must already be importable: installed in the image, or in a directory on `PYTHONPATH`. See [Creating Custom Links](creating-custom-links.md#packaging).
 
 ```yaml
 imports:
   custom_analysis:
     module: my_analysis_module
-    pip_name: my-analysis-package>=1.0.0
-  github_link:
-    module: github_link
-    pip_name: git+https://github.com/example/github-link.git@v2.0.0
+  legacy: some.legacy.module
 ```
 
-`pip_name` can be left out when it equals `module`. A bare string value, `legacy: some.module`, also works. A link or tracer entry may carry its own `pip_name` and is installed the first time it runs.
+A bare string value, as in `legacy` above, also works. A module that fails to import stops the worker at startup, with one log line that names the module and the entry. With `CONSERVER_WORKERS` above 1, the main process restarts the worker every 5 seconds and it fails again each time. An entry with no `module` raises `ValueError`.
+
+Earlier builds ran `pip install` for a missing module, using the entry's `pip_name` or the module name. That is gone. `pip_name` is still accepted on `imports`, link and tracer entries, so older files load, but it is ignored, and each worker logs one warning per entry the first time it uses it. Install the package in the image, then delete `pip_name`.
 
 ### links
 
@@ -145,7 +146,7 @@ links:
       analysis_type: short_summary
 ```
 
-`module` is a dotted Python path. `links.<name>` loads a shipped link. Any importable module with a `run` function works, which is how [custom links](creating-custom-links.md) load. The keys `ingress-lists` and `egress-lists` on a link entry, which appear in `example_config.yml`, are not read.
+`module` is a dotted Python path. `links.<name>` loads a shipped link. Any importable module with a `run` function works, which is how [custom links](creating-custom-links.md) load. A module that is not installed sends each vCon that reaches the link to the dead letter queue, with a log line that names the module and the entry. `options` can be left out, or left empty as a bare `options:` line, and the link runs on its defaults. A link that needs a setting with no default still fails without it. The keys `ingress-lists` and `egress-lists` on a link entry, which appear in `example_config.yml`, are not read.
 
 A link can also carry an `after_link` block inside `options`. After each link the conserver calls the hook in `conserver/after_link_hook.py` with that block as `link_hook_config`, along with the status, the error if any, and the telephone numbers and email addresses of the vCon's parties. The shipped hook does nothing. Replace the file when you build the image to add audit logging or notifications. `conserver/hook.py` works the same way for `before_processing` and `after_processing`, once per vCon. A `before_processing` that returns a falsy value skips the vCon without dead-lettering it.
 
@@ -165,7 +166,7 @@ storages:
       database: postgres
 ```
 
-Each storage module has its own options. If a storage entry has no `options` key, the module's defaults apply as a whole. If it has one, the module merges it over its defaults only where the module says so, so give every required option. [Storage](storage.md) lists them.
+Each storage module has its own options. If a storage entry has no `options` key, or a bare `options:` line, the module's defaults apply as a whole. If it has one, the module merges it over its defaults only where the module says so, so give every required option. [Storage](storage.md) lists them.
 
 ### tracers
 

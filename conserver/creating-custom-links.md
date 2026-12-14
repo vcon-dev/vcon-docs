@@ -9,13 +9,13 @@ A link is a Python module with a `run` function. The conserver imports it by nam
 ## The interface
 
 ```python
-def run(vcon_uuid: str, link_name: str, opts: dict | None) -> str | None:
+def run(vcon_uuid: str, link_name: str, opts: dict) -> str | None:
     ...
 ```
 
 * `vcon_uuid` is the UUID of the vCon. The link loads the vCon itself.
 * `link_name` is the name of the entry under `links:`, so one module can serve several entries.
-* `opts` is the `options:` block from that entry. It is `None` when the entry has no `options`, so merge it into your defaults with `opts or {}`.
+* `opts` is the `options:` block from that entry. It is an empty dict when the entry has no `options` key or a bare `options:` line. The conserver always passes it, so a default in your signature never applies: merge your defaults in yourself.
 
 | Return | Effect |
 | ------ | ------ |
@@ -211,14 +211,21 @@ A link entry can carry an `after_link` block inside `options`. After the link re
 
 The conserver imports `module:` as an ordinary Python module, so any importable module works. There is no plugin registry. A `conserver.links` entry point in `pyproject.toml` is not read.
 
-* **Built into the image.** Put the package under `conserver/links/`, and use `module: links.my_link`.
-* **Installed from PyPI or GitHub.** Name it under `imports:`. The conserver runs `pip install` when a worker starts.
+The conserver never installs packages at run time. A module must already be importable in the worker, in one of three ways:
+
+* **In the source tree.** Put the package under `conserver/links/` in your build, and use `module: links.my_link`. The published images copy `conserver/` when they are built, so a link added to a clone does not reach them. Build your own image.
+* **Installed in the image.** Install a pinned package when you build the image, so every worker runs the same version and nothing needs a package index at run time.
+* **On the path.** A package directory in a folder on `PYTHONPATH` imports by name. The images put `/app/` first on `PYTHONPATH`, so with the repo mounted at `/app`, as the Compose file does, a directory `my_link/` with an `__init__.py` at the repo root loads as `module: my_link`. Mounted code is not versioned with the image, so record which commit each deployment runs.
+
+```dockerfile
+FROM your-registry/vcon-server-conserver:<version>
+RUN pip install my-link-pkg==1.0.0
+```
 
 ```yaml
 imports:
   my_link_pkg:
     module: my_link_pkg
-    pip_name: git+https://github.com/example/my-link.git@v1.0.0
 
 links:
   my_link:
@@ -227,7 +234,13 @@ links:
       threshold: 0.7
 ```
 
-The package must expose `run` at its top level. Pin the version in `pip_name`, because the install happens in your worker.
+The package must expose `run` at its top level. Naming it under `imports:` loads it when each worker starts, so a missing package stops the worker at once instead of failing vCons one at a time. A link whose module is missing sends every vCon that reaches it to the dead letter queue. Either way the log names the module and the config entry:
+
+```text
+Module my_link_pkg, named by links entry my_link, is not installed. The conserver does not install packages at run time: install it in the image or put it on the PYTHONPATH
+```
+
+Earlier builds ran `pip install` for a missing module, using `pip_name` or the module name, so a typo or a package left out of the image could pull a same-named package from a public index. That path is gone. `pip_name` is ignored with a warning. Remove it, and install the package in the image instead.
 
 ## Testing
 
@@ -267,7 +280,7 @@ def test_run_halts_when_vcon_missing():
 
 ## Practices
 
-1. Merge `opts or {}` into your defaults, because `opts` can be `None`.
+1. Merge `opts` into your defaults. `opts or {}` keeps the link safe when a test or another caller passes `None`.
 2. Check whether the work is already done and skip it. A dead letter replay reruns the chain, and a worker restart can too.
 3. Return `None` for a deliberate filter and raise for a failure.
 4. Put a timeout on every network call.
